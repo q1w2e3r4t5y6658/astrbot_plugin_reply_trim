@@ -536,6 +536,7 @@ class ReplyTrimPlugin(Star):
         self._pending[pending_id] = {
             "session": event.unified_msg_origin,
             "segments": follow_up,
+            "total": len(segments),
             # 私聊「正在输入」要用：适配器句柄 + 对方 QQ + 是否群聊
             "bot": getattr(event, "bot", None),
             "user_id": str(event.get_sender_id() or ""),
@@ -557,6 +558,12 @@ class ReplyTrimPlugin(Star):
         pending = self._pending.pop(pending_id, None)
         if not pending or not pending.get("segments"):
             return
+        total = int(pending.get("total") or (len(pending.get("segments") or []) + 1))
+        logger.info(
+            "[reply_trim] 本次回复分 %d 段：首段已发出，余 %d 段将依次补发",
+            total,
+            len(pending.get("segments") or []),
+        )
         task = asyncio.create_task(self._send_remaining(pending))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -604,6 +611,8 @@ class ReplyTrimPlugin(Star):
 
     async def _send_remaining(self, pending: dict) -> None:
         session = pending.get("session")
+        total = int(pending.get("total") or (len(pending.get("segments") or []) + 1))
+        sent = 0
         try:
             for seg in pending["segments"]:
                 await self._notify_typing(pending)
@@ -616,6 +625,8 @@ class ReplyTrimPlugin(Star):
                 if not ok:
                     logger.warning("[reply_trim] 补发失败，会话=%s", session)
                     return
+                sent += 1
+            logger.info("[reply_trim] 分段补发完成：共 %d 段，%d 段全部发出", total, sent + 1)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
